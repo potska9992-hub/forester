@@ -21,6 +21,9 @@
 //  12 В и USB одновременно НЕ подключать.
 //
 //  Журнал версий:
+//  1.5 - рампа по сторонам: RAMP UP / RAMP DN теперь на каждый соленоид (канал x сторона A/B), а не на канал; время рампы считается
+//      только на отрезке от стартового до максимального ШИМ (RAMP UP = секунды от старта до максимума, RAMP DN = от максимума до старта);
+//      старые значения рампы канала при первом запуске копируются на обе стороны (ключ NVS "rv")
 //  1.0 - первая рабочая версия: радио, протокол, ШИМ и защиты, реле и сбои, мигалка, Wi-Fi Update/Test, GitHub
 //      (сборка заменена: ток измеряет MCP3208 вместо ADS1115, параметр такта АЦП, контроль ошибок АЦП в телеметрии)
 // ============================================================
@@ -47,7 +50,7 @@
 #include "esp_system.h"
 
 #define PROJECT_NAME  "receiver"
-#define FW_VERSION    "1.4"
+#define FW_VERSION    "1.5"
 #define RF_TURNAROUND_MS 5UL                               // пауза перед ответом пульту
 static const char FW_TAG[] __attribute__((used)) = "FWTAG:" PROJECT_NAME ":" FW_VERSION ";";
 
@@ -119,8 +122,8 @@ static const RxParamDef RXP[NUM_RXP] = {
   { PS_SOL,     5,  100,  20 },   // LIMIT, 0.1 А
   { PS_SOL,     0, 1000,  50 },   // DUTY: стартовый ШИМ, 0.1 %
   { PS_SOL,   100, 1000, 600 },   // MAX DUTY, 0.1 %
-  { PS_CH,      0, 2000, 200 },   // RAMP UP, мс
-  { PS_CH,      0, 2000, 200 },   // RAMP DN, мс
+  { PS_SOL,     0, 2000, 200 },   // RAMP UP, мс (от стартового до максимального ШИМ, на сторону)
+  { PS_SOL,     0, 2000, 200 },   // RAMP DN, мс (от максимального до стартового ШИМ, на сторону)
   { PS_CH,      0,    1,   1 },   // ENABLE
   { PS_GLOB,   20, 1000, 150 },   // OVL DELAY, мс
   { PS_GLOB,  200, 2000, 500 },   // LINK TMO, мс
@@ -271,6 +274,14 @@ static void cfgLoad() {
   const size_t perParam = sizeof(uint16_t) * NUM_CH * 2;
   if (szSaved == sizeof(tmp)) { q.getBytes("p", tmp, sizeof(tmp)); memcpy(nvsP, tmp, sizeof(nvsP)); cfgFix(nvsP); }
   else if (szSaved > 0 && szSaved < sizeof(tmp) && (szSaved % perParam) == 0) { q.getBytes("p", nvsP, szSaved); cfgFix(nvsP); }   // сохранено меньше параметров (прошивки 1.0-1.4 до сна): старые читаем, новые остаются по умолчанию
+  if (q.getUChar("rv", 0) < 1) {                                   // 1.5: рампа стала по сторонам; прежнее значение канала копируем на обе стороны
+    if (szSaved > 0) {
+      for (int ch = 0; ch < NUM_CH; ch++) { nvsP[RXP_RAMPUP][ch][1] = nvsP[RXP_RAMPUP][ch][0]; nvsP[RXP_RAMPDN][ch][1] = nvsP[RXP_RAMPDN][ch][0]; }
+      cfgFix(nvsP);
+      q.putBytes("p", nvsP, sizeof(nvsP));
+    }
+    q.putUChar("rv", 1);
+  }
   bootCount = (uint8_t)(q.getUChar("boots", 0) + 1);
   q.putUChar("boots", bootCount);
   q.end();
@@ -933,8 +944,9 @@ static void controlRun(unsigned long now, const CtlShared& c, float dtMs) {
       } else sReg[s] = 0;
       if (tgt > 0 && sDuty[s ^ 1] > 0) tgt = 0;               // в паре одновременно активен один соленоид
       float d = sDuty[s];
-      float rUp = ramP[RXP_RAMPUP][ch][0], rDn = ramP[RXP_RAMPDN][ch][0];
-      float rateUp = rUp > 0 ? maxD / rUp : 1e9f, rateDn = rDn > 0 ? maxD / rDn : 1e9f;
+      float rUp = ramP[RXP_RAMPUP][ch][side], rDn = ramP[RXP_RAMPDN][ch][side];
+      float span = maxD - startD; if (span < 0.1f) span = 0.1f;          // рампа считается на отрезке старт -> макс: ниже старта золотник всё равно не движется
+      float rateUp = rUp > 0 ? span / rUp : 1e9f, rateDn = rDn > 0 ? span / rDn : 1e9f;
       if (tgt > d) {
         if (d < startD) d = startD;
         d += rateUp * dtMs;
