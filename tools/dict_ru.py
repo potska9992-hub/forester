@@ -227,6 +227,7 @@ D.update({
 "del": "УДЛ", "-exit": "-вых", "= exit": "= вых", "=exit": "=вых", "- exit": "- вых", "hi": "РК",
 "go": "ход", "again": "снова", "start": "старт",
 "copy ch": "копир. КАН", "to all?": "на все?",
+"copy side to all": "копир. сторону", "this side goes to": "Эта сторона идет", "the same side of": "на ту же сторону", "all other channels": "всех других каналов",
 "bind id is kept.": "ID привязки цел.", "others. enable kept": "остальные, Вкл ост.",
 "type meter reading": "Введи показ. прибора", "pult shows": "Пульт: ",
 "db": "дБ", "rx recv": "RX прием", "select network": "ВЫБОР СЕТИ", "preset:": "режим:",

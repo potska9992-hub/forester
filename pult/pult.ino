@@ -1,5 +1,8 @@
 // ============================================================
 // Пульт гидрораспределителя. Журнал версий
+//  1.5 - рампа по сторонам: Ramp up / Ramp dn теперь у каждой стороны канала (Extend / Retract) свои, время считается от стартового до максимального ШИМ
+//        (нужен приёмник 1.5); меню Receiver -> Channels -> Channel N стало двухуровневым: Enable, Extend (+), Retract (-), Copy, Back; внутри стороны:
+//        Limit, (Start I, Max I), Start duty, Max duty, Ramp up, Ramp dn, Copy side to All, Back; Copy в канале копирует обе стороны, Copy side только выбранную
 //  1.3 - Receiver: одна строка Channels со списком каналов; на экране правки живые ШИМ и ток с приёмника; главное меню: Transmitter, Receiver, Games, Exit; Games = Dino и Blocks (падающие фигуры, поле 10x16); меню Receiver переделано: All Channels (одно значение на все каналы и обе стороны, Test setup, Copy to All с подтверждением) и Channel 1..8 (все настройки канала в одном списке)
 //  1.2 - меню Receiver в режиме CURRENT: после Max Current добавлены Start Duty и Max Duty (в PWM как раньше); из меню Transmitter убрана имитация приёмника (RX: Radio/Sim link/Sim lost): всегда настоящее радио; экран Boot check (шина I2C, ADS) показывается только при ошибке; радио запускается после заставки и Safe Start; экран Safe Start показывается только если какой-то канал не в центре (или ошибка ADS), иначе проверка идёт в фоне; на экранах связи вместо заглушки ID 3F2A показан короткий код пары
 //  1.1 - радио опрашивается и во время чтения каналов джойстиков (раньше ждало конца чтения, ~10 мс): больше пакетов управления в секунду, быстрее приём ответов
@@ -134,7 +137,7 @@
 #define HB_FLASH_MS     100        // длительность вспышки пульса
 
 // ============ ВЕРСИЯ ПРОШИВКИ ============
-#define FW_VERSION      "1.4"
+#define FW_VERSION      "1.5"
 #define PBAR_W          124             // ширина полосы загрузки
 #define GH_REPO         "potska9992-hub/forester"   // репозиторий с готовыми прошивками
 #define GH_TAG          "pult-latest"               // релиз с последней прошивкой пульта
@@ -251,7 +254,7 @@ static const uint8_t RU_GLYPH[64][8] = {   // 32 capitals, 32 lowercase; 5 colum
   {0x00,0x00,0x0F,0x11,0x0F,0x09,0x11,0x00},  // я
 };
 struct RuTr { const char* en; const char* ru; };
-static const RuTr RU_TR[670] = {
+static const RuTr RU_TR[674] = {
   {"  pass:", "  пр:"},
   {"!ovl l=lim o=open", "!П Л=лим О=обр"},
   {"(empty)", "(пусто)"},
@@ -303,6 +306,7 @@ static const RuTr RU_TR[670] = {
   {"all ch", "все"},
   {"all channels", "все каналы"},
   {"all forgotten", "все забыто"},
+  {"all other channels", "всех других каналов"},
   {"all saved networks", "все сохр. сети"},
   {"already equal", "уже равны"},
   {"alt", "чередов."},
@@ -392,6 +396,7 @@ static const RuTr RU_TR[670] = {
   {"controls", "управление"},
   {"controls locked", "Управл. заблок."},
   {"copy ch", "коп. КАН"},
+  {"copy side to all", "копир. сторону"},
   {"copy to all", "копир. на все"},
   {"crit %", "крит. %"},
   {"crit level", "КРИТ. УРОВЕНЬ"},
@@ -865,7 +870,9 @@ static const RuTr RU_TR[670] = {
   {"test connection", "проверка связи"},
   {"test side", "тест стороны"},
   {"the phone", "телефоне"},
+  {"the same side of", "на ту же сторону"},
   {"then center all", "затем все в центр"},
+  {"this side goes to", "Эта сторона идет"},
   {"time, b = time to", "b = время"},
   {"timeout", "ТАЙМАУТ"},
   {"to all?", "на все?"},
@@ -924,7 +931,7 @@ static const RuTr RU_TR[670] = {
   {"you want", "которую нужно"}
 };
 struct RuIdx { uint16_t s, n; };
-static const RuIdx RU_IDX[128] = { {0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,1},{1,1},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{2,5},{0,0},{0,0},{0,0},{0,0},{7,4},{0,0},{0,0},{11,2},{13,1},{14,1},{0,0},{0,0},{0,0},{15,2},{0,0},{17,1},{0,0},{0,0},{0,0},{0,0},{18,3},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{21,44},{65,29},{94,59},{153,35},{188,27},{215,25},{240,9},{249,10},{259,21},{280,6},{286,6},{292,38},{330,26},{356,39},{395,22},{417,32},{449,1},{450,83},{533,65},{598,33},{631,9},{640,6},{646,21},{667,1},{668,2},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0} };
+static const RuIdx RU_IDX[128] = { {0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,1},{1,1},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{2,5},{0,0},{0,0},{0,0},{0,0},{7,4},{0,0},{0,0},{11,2},{13,1},{14,1},{0,0},{0,0},{0,0},{15,2},{0,0},{17,1},{0,0},{0,0},{0,0},{0,0},{18,3},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{21,45},{66,29},{95,60},{155,35},{190,27},{217,25},{242,9},{251,10},{261,21},{282,6},{288,6},{294,38},{332,26},{358,39},{397,22},{419,32},{451,1},{452,83},{535,65},{600,35},{635,9},{644,6},{650,21},{671,1},{672,2},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0} };
 
 // Вспомогательные функции собраны в структуру: в .ino свободная функция раньше типов сбила бы автогенерацию прототипов Arduino.
 struct RuUtil {
@@ -1100,7 +1107,7 @@ enum MenuScr {
   MS_PIN, MS_FRTARGET, MS_CONFIRM,
   MS_RX, MS_RXPICK, MS_RXCH, MS_RXDIR, MS_RXGLOB, MS_RXSLEEP, MS_RXEDIT, MS_RXSTAT, MS_RXWIFI,
   MS_NETS, MS_NETPICK, MS_TEXTIN, MS_WIFI, MS_NETACT, MS_RXWIFIM, MS_GAME,
-  MS_GAMES, MS_BLOCKS, MS_RXBULK, MS_GCTRL, MS_GSUB, MS_GLEARN, MS_LANG
+  MS_GAMES, MS_BLOCKS, MS_RXBULK, MS_GCTRL, MS_GSUB, MS_GLEARN, MS_LANG, MS_RXSIDE
 };
 enum ChItem { CI_TYPE, CI_REV, CI_EN, CI_EXPO, CI_MAX, CI_LED, CI_BACK };
 enum EvItem { EI_EN, EI_COLOR, EI_PAT, EI_INT, EI_WHERE, EI_SCR, EI_FIXED, EI_BACK };
@@ -1114,14 +1121,14 @@ struct NetFound { char ssid[33]; int8_t rssi; };      // найденная Wi-F
 // порядок = порядок в меню: частое и важное сверху, опасное и временное внизу, Back последний
 enum TxItem { TX_CAL, TX_CHSET, TX_PWR, TX_BIND, TX_TRT, TX_SCR, TX_LED, TX_BAT, TX_LOG, TX_DBG, TX_WIFI, TX_FR, TX_BACK, TX_COUNT };
 // меню Receiver (All Channels / Channel N): виды строк
-enum RxItemKind { RI_PARAM, RI_ENABLE, RI_TESTCH, RI_TESTDIR, RI_COPY, RI_BACK };
+enum RxItemKind { RI_PARAM, RI_ENABLE, RI_TESTCH, RI_TESTDIR, RI_COPY, RI_BACK, RI_SIDE, RI_COPYSIDE };
 struct RxItem { uint8_t kind, param, dir; };
 struct BulkItem { uint8_t param, ch, dir; uint16_t val; };   // тип выше функций (Arduino делает прототипы)
 enum WifiItem { WF_PHONE, WF_GH, WF_NETS, WF_BACK, WF_COUNT };
 enum RxWifiItem { RW_PHONE, RW_GH, RW_BACK, RW_COUNT };
 enum ScrId { SC_MAIN, SC_TX, SC_RX, SC_LINK, SC_POWER, SC_LOG };
 enum DbgPage { DP_RADIO, DP_TELEM, DP_LIM, DP_RAW, DP_SYS, DP_LOG };
-enum ConfAct { CA_CLEARLOG, CA_FORGET, CA_FR_TX, CA_FR_RX, CA_RX_RESTART, CA_NETDEL, CA_NETALL, CA_COPYALL };
+enum ConfAct { CA_CLEARLOG, CA_FORGET, CA_FR_TX, CA_FR_RX, CA_RX_RESTART, CA_NETDEL, CA_NETALL, CA_COPYALL, CA_COPYSIDE };
 // LT_SHORT больше не создаётся (решение 28.10.2026), номер оставлен, чтобы не сломать старые записи журнала в NVS
 enum LogType { LT_ESTOP, LT_RXALARM, LT_NOLINK, LT_LINKOK, LT_RXFAULT, LT_LIMIT, LT_BATTTX, LT_OVL, LT_SHORT, LT_OPEN, LT_BATTRX, LT_ADC, LT_ADCLONG, LT_ADCOK, LT_COUNT };
 // параметры приёмника (SetConfig): SOL = на соленоид (канал x сторона A/B), CH = на канал, GLOB = общие
@@ -1188,8 +1195,8 @@ const RxParamDef RXP[NUM_RXP] = {
   { "LIMIT",     PS_SOL,    5,  100,  1,  20, F_AMP   },   // 0.5..10.0 А, по умолчанию 2.0 А
   { "DUTY",      PS_SOL,    0, 1000,  5,  50, F_PCT10 },   // стартовый ШИМ, 0.1 % (0..100.0 %), шаг 0.5 %, по умолчанию 5.0 %
   { "MAX DUTY",  PS_SOL,  100, 1000,  5, 600, F_PCT10 },   // максимальный ШИМ, 0.1 % (10.0..100.0 %), по умолчанию 60.0 %
-  { "RAMP UP",   PS_CH,     0, 2000, 50, 200, F_MS    },
-  { "RAMP DN",   PS_CH,     0, 2000, 50, 200, F_MS    },
+  { "RAMP UP",   PS_SOL,    0, 2000, 50, 200, F_MS    },   // от стартового до максимального ШИМ, на сторону
+  { "RAMP DN",   PS_SOL,    0, 2000, 50, 200, F_MS    },   // от максимального до стартового ШИМ, на сторону
   { "ENABLE",    PS_CH,     0,    1,  1,   1, F_ONOFF },
   { "OVL DELAY", PS_GLOB,  20, 1000, 10, 150, F_MS    },
   { "LINK TMO",  PS_GLOB, 200, 2000, 50, 500, F_MS    },
@@ -1743,7 +1750,7 @@ State   state = ST_BOOT;
 MenuScr menuScr = MS_MAIN;
 int     sel = 0, menuTop = 0;
 int     idxMain = 0, idxTx = 0, idxCal = 0, idxChList = 0, idxChEdit = 0, idxBat = 0;
-int     idxLed = 0, idxEvList = 0, idxEvEdit = 0, idxPreset = 0, idxRx = 0, idxRxWifi = 0, idxRxCh = 0, idxRxDir = 0, idxRxPick = 0;
+int     idxLed = 0, idxEvList = 0, idxEvEdit = 0, idxPreset = 0, idxRx = 0, idxRxWifi = 0, idxRxCh = 0, idxRxDir = 0, idxRxPick = 0, idxRxSide = 0;
 int     idxNets = 0, idxWifi = 0, netSlot = 0;
 // выбор сети (скан) и ввод текста с пульта
 NetFound pickNet[8];
@@ -2212,8 +2219,11 @@ bool rxEditAllF = false;           // правка из меню All Channels: �
 bool rxAll = false;               // true = меню All Channels (одно значение на все каналы), false = Channel N
 int  rxTestCh = 0, rxTestDir = 0;  // All Channels -> Test setup: канал и сторона, на которых работает тестовый джойстик
 int  rxCopySrc = 0;                // канал-источник для Copy to All
+int  rxCopySide = -1;              // сторона для Copy side (0 Extend, 1 Retract); -1 = обе стороны
+int  rxSide = 0;                   // сторона, настройки которой открыты в меню Channel N -> Extend / Retract
 // массовая запись настроек в приёмник (All Channels и Copy to All): очередь HlCfg маленькая, поэтому пакеты подаются по мере освобождения
-BulkItem bulkQ[96];
+#define BULK_MAX 128
+BulkItem bulkQ[BULK_MAX];
 struct BulkState { bool on; uint8_t n, pos, kind; unsigned long t0; } bulk = { false, 0, 0, 0, 0 };
 int  rxParam = RXP_LIMIT, rxCh = 0, rxDir = 0;
 int  rxCur = 0, rxOrig = 0;        // текущее (из Ack) и исходное значение
@@ -2222,7 +2232,7 @@ bool leverArmed = false;           // тестовый джойстик разр
 
 bool isRxScreen() {
   return menuScr == MS_RX || menuScr == MS_RXPICK || menuScr == MS_RXCH || menuScr == MS_RXDIR || menuScr == MS_RXGLOB || menuScr == MS_RXSLEEP ||
-         menuScr == MS_RXEDIT || menuScr == MS_RXSTAT || menuScr == MS_RXWIFI || menuScr == MS_RXWIFIM || menuScr == MS_RXBULK;
+         menuScr == MS_RXEDIT || menuScr == MS_RXSTAT || menuScr == MS_RXWIFI || menuScr == MS_RXWIFIM || menuScr == MS_RXBULK || menuScr == MS_RXSIDE;
 }
 
 // все включённые каналы, кроме тумблеров навигации и тестового джойстика, в центре
@@ -2376,7 +2386,7 @@ uint8_t hlWifiAckSt = 0;
 
 bool rxLeverParam(int p);
 int rxItems(RxItem* it);
-void bulkCopy(int src);
+void bulkCopy(int src, int side);
 void bulkSetAll(int param, uint16_t val);
 void bulkAbort();
 void rxBulkTick(unsigned long now);
@@ -2978,6 +2988,7 @@ int menuCount() {
     case MS_RXPICK:  return NUM_CH + 1;            // Channel 1..8, Back
     case MS_RXWIFIM: return RW_COUNT;
     case MS_RXCH:    { RxItem it[16]; return rxItems(it); }
+    case MS_RXSIDE:  { RxItem it[16]; return rxItems(it); }
     case MS_RXDIR:   return 3;
     case MS_RXGLOB:  return RXG_N + 1;
     default:         return 0;
@@ -3086,24 +3097,33 @@ const char* rxShortName(int p) {
   }
 }
 
-// строки меню All Channels / Channel N. PWM: Limit, Start duty, Max duty; CURRENT: Limit, Start I, Max I, Start duty, Max duty
+// строки меню All Channels / Channel N / Channel N -> Extend|Retract.
+// All Channels: Limit, (Start I, Max I), Start duty, Max duty, Ramp up, Ramp dn, Test channel, Test side, Copy to All, Back.
+// Channel N: Enable, Extend, Retract, Copy to All, Back. Сторона (MS_RXSIDE): те же параметры, что в All Channels, для одной стороны, Copy side, Back.
 int rxItems(RxItem* it) {
   int n = 0;
-  uint8_t sol[5];
+  bool sideScr = (menuScr == MS_RXSIDE);
+  if (!rxAll && !sideScr) {
+    it[n].kind = RI_ENABLE; it[n].param = RXP_CHEN; it[n].dir = 0; n++;
+    it[n].kind = RI_SIDE;   it[n].param = 0; it[n].dir = 0; n++;
+    it[n].kind = RI_SIDE;   it[n].param = 0; it[n].dir = 1; n++;
+    it[n].kind = RI_COPY;   it[n].param = 0; it[n].dir = 0; n++;
+    it[n].kind = RI_BACK;   it[n].param = 0; it[n].dir = 0; n++;
+    return n;
+  }
+  uint8_t sol[7];
   int ns = 0;
   sol[ns++] = RXP_LIMIT;
   if (rxCurMode()) { sol[ns++] = RXP_STARTI; sol[ns++] = RXP_MAXI; }
-  sol[ns++] = RXP_DUTY; sol[ns++] = RXP_MAXD;
-  if (!rxAll) { it[n].kind = RI_ENABLE; it[n].param = RXP_CHEN; it[n].dir = 0; n++; }
-  for (int i = 0; i < ns; i++)
-    for (int d = 0; d < (rxAll ? 1 : 2); d++) { it[n].kind = RI_PARAM; it[n].param = sol[i]; it[n].dir = d; n++; }
-  it[n].kind = RI_PARAM; it[n].param = RXP_RAMPUP; it[n].dir = 0; n++;
-  it[n].kind = RI_PARAM; it[n].param = RXP_RAMPDN; it[n].dir = 0; n++;
+  sol[ns++] = RXP_DUTY; sol[ns++] = RXP_MAXD; sol[ns++] = RXP_RAMPUP; sol[ns++] = RXP_RAMPDN;
+  for (int i = 0; i < ns; i++) { it[n].kind = RI_PARAM; it[n].param = sol[i]; it[n].dir = sideScr ? (uint8_t)rxSide : 0; n++; }
   if (rxAll) {
     it[n].kind = RI_TESTCH;  it[n].param = 0; it[n].dir = 0; n++;
     it[n].kind = RI_TESTDIR; it[n].param = 0; it[n].dir = 0; n++;
+    it[n].kind = RI_COPY;    it[n].param = 0; it[n].dir = 0; n++;
+  } else {
+    it[n].kind = RI_COPYSIDE; it[n].param = 0; it[n].dir = 0; n++;
   }
-  it[n].kind = RI_COPY; it[n].param = 0; it[n].dir = 0; n++;
   it[n].kind = RI_BACK; it[n].param = 0; it[n].dir = 0; n++;
   return n;
 }
@@ -3205,7 +3225,11 @@ void doConfirm() {
       break;
     case CA_COPYALL:
       if (!rxReady() || !othersCentered()) { toast("Not possible now"); gotoScr(confBack, confIdx); }
-      else { rxRetScr = MS_RXCH; bulkCopy(rxCopySrc); }
+      else { rxRetScr = MS_RXCH; bulkCopy(rxCopySrc, -1); }
+      break;
+    case CA_COPYSIDE:
+      if (!rxReady() || !othersCentered()) { toast("Not possible now"); gotoScr(confBack, confIdx); }
+      else { rxRetScr = MS_RXSIDE; bulkCopy(rxCopySrc, rxCopySide); }
       break;
     case CA_RX_RESTART:
       if (!rxReady()) toast("Not possible now");
@@ -3588,7 +3612,8 @@ void menuLabel(int i, char* b, size_t n) {
       if (i < NUM_CH) snprintf(b, n, "Channel %d", i + 1);
       else            snprintf(b, n, "Back");
       break;
-    case MS_RXCH: {
+    case MS_RXCH:
+    case MS_RXSIDE: {
       RxItem it[16];
       int cnt = rxItems(it);
       if (i >= cnt) { snprintf(b, n, "Back"); break; }
@@ -3599,6 +3624,8 @@ void menuLabel(int i, char* b, size_t n) {
         case RI_TESTCH:  snprintf(b, n, "Test channel %d", rxTestCh + 1); break;
         case RI_TESTDIR: snprintf(b, n, "Test side %s", rxTestDir ? "Retract" : "Extend"); break;
         case RI_COPY:    snprintf(b, n, "Copy to All"); break;
+        case RI_COPYSIDE: snprintf(b, n, "Copy side to All"); break;
+        case RI_SIDE:    snprintf(b, n, "%s", x.dir ? "Retract (-)" : "Extend (+)"); break;
         case RI_BACK:    snprintf(b, n, "Back"); break;
         default:
           if (rxAll) {
@@ -3608,8 +3635,7 @@ void menuLabel(int i, char* b, size_t n) {
             else { fmtParam(x.param, val, v, sizeof(v)); snprintf(b, n, "%s %s", rxShortName(x.param), v); }
           } else {
             fmtParam(x.param, rxQuery(rxCh, x.dir, x.param), v, sizeof(v));
-            if (RXP[x.param].scope == PS_SOL) snprintf(b, n, "%s %c %s", rxShortName(x.param), x.dir ? 'R' : 'E', v);
-            else                              snprintf(b, n, "%s %s", rxShortName(x.param), v);
+            snprintf(b, n, "%s %s", rxShortName(x.param), v);
           }
       }
       break;
@@ -3813,6 +3839,7 @@ void startRxEditAll(int param) {
 void gotoRxRet() {
   switch (rxRetScr) {
     case MS_RXCH:   gotoScr(MS_RXCH, idxRxCh); break;
+    case MS_RXSIDE: gotoScr(MS_RXSIDE, idxRxSide); break;
     case MS_RXDIR:  gotoScr(MS_RXDIR, idxRxDir); break;
     case MS_RXGLOB: gotoScr(MS_RXGLOB, idxRxGlob); break;
     case MS_RXSLEEP: gotoScr(MS_RXSLEEP, idxRxSleep); break;
@@ -3864,13 +3891,13 @@ void bulkSetAll(int param, uint16_t val) {
   int n = 0;
   for (int c = 0; c < NUM_CH; c++)
     for (int d = 0; d < (RXP[param].scope == PS_SOL ? 2 : 1); d++)
-      if (rxQuery(c, d, param) != val && n < 96) { bulkQ[n].param = param; bulkQ[n].ch = c; bulkQ[n].dir = d; bulkQ[n].val = val; n++; }
+      if (rxQuery(c, d, param) != val && n < BULK_MAX) { bulkQ[n].param = param; bulkQ[n].ch = c; bulkQ[n].dir = d; bulkQ[n].val = val; n++; }
   if (n == 0) { toast("Saved"); gotoRxRet(); return; }
   bulkStart(1, n);
 }
 
-// копия всех настроек канала src (обе стороны) на все остальные каналы: Enable не копируется
-void bulkCopy(int src) {
+// копия настроек канала src на все остальные каналы: side -1 = обе стороны, 0 = только Extend, 1 = только Retract; Enable не копируется
+void bulkCopy(int src, int side) {
   static const uint8_t pl[7] = { RXP_LIMIT, RXP_DUTY, RXP_MAXD, RXP_STARTI, RXP_MAXI, RXP_RAMPUP, RXP_RAMPDN };
   int n = 0;
   for (int c = 0; c < NUM_CH; c++) {
@@ -3878,8 +3905,9 @@ void bulkCopy(int src) {
     for (int i = 0; i < 7; i++) {
       int p = pl[i];
       for (int d = 0; d < (RXP[p].scope == PS_SOL ? 2 : 1); d++) {
+        if (side >= 0 && RXP[p].scope == PS_SOL && d != side) continue;
         uint16_t v = rxQuery(src, d, p);
-        if (rxQuery(c, d, p) != v && n < 96) { bulkQ[n].param = p; bulkQ[n].ch = c; bulkQ[n].dir = d; bulkQ[n].val = v; n++; }
+        if (rxQuery(c, d, p) != v && n < BULK_MAX) { bulkQ[n].param = p; bulkQ[n].ch = c; bulkQ[n].dir = d; bulkQ[n].val = v; n++; }
       }
     }
   }
@@ -4152,6 +4180,7 @@ void menuSelect(int i) {
         case RI_ENABLE:  startRxEdit(RXP_CHEN, rxCh, 0, MS_RXCH); break;
         case RI_TESTCH:  rxTestCh = (rxTestCh + 1) % NUM_CH; break;
         case RI_TESTDIR: rxTestDir ^= 1; break;
+        case RI_SIDE:    rxSide = x.dir; idxRxSide = 0; gotoScr(MS_RXSIDE, 0); break;
         case RI_COPY:
           if (!rxReady() || hlSyncBusy || !othersCentered()) { toast("Not possible now"); break; }
           rxCopySrc = rxAll ? rxTestCh : rxCh;
@@ -4161,6 +4190,23 @@ void menuSelect(int i) {
         default:
           if (rxAll) startRxEditAll(x.param);
           else       startRxEdit(x.param, rxCh, x.dir, MS_RXCH);
+      }
+      break;
+    }
+    case MS_RXSIDE: {
+      idxRxSide = i;
+      RxItem it[16];
+      int cnt = rxItems(it);
+      if (i >= cnt) { gotoScr(MS_RXCH, idxRxCh); break; }
+      const RxItem &x = it[i];
+      switch (x.kind) {
+        case RI_COPYSIDE:
+          if (!rxReady() || hlSyncBusy || !othersCentered()) { toast("Not possible now"); break; }
+          rxCopySrc = rxCh; rxCopySide = rxSide;
+          startConfirm(CA_COPYSIDE, MS_RXSIDE, idxRxSide);
+          break;
+        case RI_BACK:    gotoScr(MS_RXCH, idxRxCh); break;
+        default:         startRxEdit(x.param, rxCh, x.dir, MS_RXSIDE);
       }
       break;
     }
@@ -4314,6 +4360,7 @@ void menuBack() {
     case MS_RXPICK:   gotoScr(MS_RX, idxRx); break;
     case MS_RXBULK:   bulkAbort(); break;
     case MS_RXDIR:    gotoScr(MS_RXCH, idxRxCh); break;
+    case MS_RXSIDE:   gotoScr(MS_RXCH, idxRxCh); break;
     case MS_RXGLOB:   gotoScr(MS_RX, idxRx); break;
     case MS_RXSLEEP:  gotoScr(MS_RX, idxRx); break;
     case MS_RXEDIT:   rxEditCancel(); break;
@@ -6578,6 +6625,7 @@ void drawMenu() {
       if (rxAll) display.printf("ALL CH %s", rxCurMode() ? "CURRENT" : "PWM");
       else       display.printf("CHANNEL %d %s", rxCh + 1, rxCurMode() ? "CURRENT" : "PWM");
       break;
+    case MS_RXSIDE:  display.printf("CH%d %s %s", rxCh + 1, rxSide ? "RET" : "EXT", rxCurMode() ? "CURRENT" : "PWM"); break;
     case MS_RXBULK:  display.print(bulk.kind == 2 ? "COPY TO ALL" : "WRITING TO RX"); break;
     case MS_RXGLOB:  display.print("RX GLOBAL"); break;
     case MS_RXSLEEP: display.print("RX SLEEP"); break;
@@ -7025,6 +7073,12 @@ void drawConfirm() {
       display.setCursor(0, 14);  display.print("Settings of this");
       display.setCursor(0, 24);  display.print("channel go to all");
       display.setCursor(0, 34);  display.print("others. Enable kept");
+      break;
+    case CA_COPYSIDE:
+      display.setCursor(0, 0);   display.printf("COPY CH%d %s?", rxCopySrc + 1, rxCopySide ? "RET" : "EXT");
+      display.setCursor(0, 14);  display.print("This side goes to");
+      display.setCursor(0, 24);  display.print("the same side of");
+      display.setCursor(0, 34);  display.print("all other channels");
       break;
     case CA_RX_RESTART:
       display.setCursor(0, 0);   display.print("RESTART RECEIVER?");
