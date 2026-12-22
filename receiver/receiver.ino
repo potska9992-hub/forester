@@ -21,6 +21,10 @@
 //  12 В и USB одновременно НЕ подключать.
 //
 //  Журнал версий:
+//  1.6 - торможение: два новых параметра на каждую сторону канала. RAMP SHAPE (плавность, 0..200 %, шаг 5): форма снижения ШИМ при отпускании;
+//      0 = прямая (как в 1.5), 100 = парабола (быстро в начале, мягкая посадка на стартовый ШИМ), 200 = кубическая; общее время RAMP DN не меняется.
+//      RAMP TAIL (хвост, 0..1000 мс): после стартового ШИМ плавно до 0 за это время; 0 = сразу в 0 (как в 1.5). Реверс ждёт конца хвоста.
+//      Новые параметры добавлены в конец списка: сохранённая конфигурация 1.5 читается как есть, новые значения по умолчанию 0 (поведение 1.5).
 //  1.5 - рампа по сторонам: RAMP UP / RAMP DN теперь на каждый соленоид (канал x сторона A/B), а не на канал; время рампы считается
 //      только на отрезке от стартового до максимального ШИМ (RAMP UP = секунды от старта до максимума, RAMP DN = от максимума до старта);
 //      старые значения рампы канала при первом запуске копируются на обе стороны (ключ NVS "rv")
@@ -50,7 +54,7 @@
 #include "esp_system.h"
 
 #define PROJECT_NAME  "receiver"
-#define FW_VERSION    "1.5"
+#define FW_VERSION    "1.6"
 #define RF_TURNAROUND_MS 5UL                               // пауза перед ответом пульту
 static const char FW_TAG[] __attribute__((used)) = "FWTAG:" PROJECT_NAME ":" FW_VERSION ";";
 
@@ -115,8 +119,8 @@ enum { WE_NONET = 1, WE_PASS, WE_GHDOWN, WE_NOREL, WE_DLFAIL, WE_SUM, WE_WRONG, 
 
 // ---- Параметры (порядок и пределы те же, что в пульте) ----
 enum { PS_SOL, PS_CH, PS_GLOB };
-enum { RXP_LIMIT, RXP_DUTY, RXP_MAXD, RXP_RAMPUP, RXP_RAMPDN, RXP_CHEN, RXP_OVLDLY, RXP_LINKTMO, RXP_PWMFREQ, RXP_DITHAMP, RXP_DITHFRQ, RXP_PWR, RXP_MODE, RXP_STARTI, RXP_MAXI, RXP_ADCCLK, RXP_IPROT, RXP_SLPEN, RXP_SLPAUTO, RXP_SLPMIN, NUM_RXP };
-enum { RXL_ADCSPS = 20, RXL_ADCERR = 21 };       // живые параметры только для чтения (запрос GET): замеров АЦП в секунду / 10, процент ошибок АЦП
+enum { RXP_LIMIT, RXP_DUTY, RXP_MAXD, RXP_RAMPUP, RXP_RAMPDN, RXP_CHEN, RXP_OVLDLY, RXP_LINKTMO, RXP_PWMFREQ, RXP_DITHAMP, RXP_DITHFRQ, RXP_PWR, RXP_MODE, RXP_STARTI, RXP_MAXI, RXP_ADCCLK, RXP_IPROT, RXP_SLPEN, RXP_SLPAUTO, RXP_SLPMIN, RXP_RAMPTAIL, RXP_RAMPSHAPE, NUM_RXP };
+enum { RXL_ADCSPS = 30, RXL_ADCERR = 31 };       // живые параметры только для чтения (запрос GET): замеров АЦП в секунду / 10, процент ошибок АЦП
 struct RxParamDef { uint8_t scope; int16_t mn, mx, def; };
 static const RxParamDef RXP[NUM_RXP] = {
   { PS_SOL,     5,  100,  20 },   // LIMIT, 0.1 А
@@ -138,7 +142,9 @@ static const RxParamDef RXP[NUM_RXP] = {
   { PS_GLOB,    0,    1,   0 },   // CURR PROT: 0 по току импульса, 1 по среднему току
   { PS_GLOB,    0,    1,   1 },   // SLEEP: функция сна включена (жест на пульте, пробуждение)
   { PS_GLOB,    0,    1,   0 },   // AUTO SLEEP: автосон по времени без связи
-  { PS_GLOB,    5,  900, 600 }    // SLEEP TIMER: секунд без связи до автосна (в меню пульта 5, 10, 20 с, 1, 2, 5, 10, 15 мин), по умолчанию 10 мин
+  { PS_GLOB,    5,  900, 600 },   // SLEEP TIMER: секунд без связи до автосна (в меню пульта 5, 10, 20 с, 1, 2, 5, 10, 15 мин), по умолчанию 10 мин
+  { PS_SOL,     0, 1000,   0 },   // RAMP TAIL, мс: после стартового ШИМ до 0; 0 = сразу в 0
+  { PS_SOL,     0,  200,   0 }    // RAMP SHAPE, %: форма торможения, 0 прямая, 100 парабола, 200 кубическая
 };
 
 #define NMOD          8
@@ -804,6 +810,8 @@ static bool anyUncal() { for (uint8_t i = 0; i < 16; i++) if (!iCal[i]) return t
 // Рабочий режим: цели ШИМ, разгон/торможение, дизеринг, защиты по току
 // ============================================================
 static float sDuty[16];                    // команда скважности соленоида до дизеринга, %
+static float aD0[16], aTgt[16], aT[16], aLast[16];   // торможение с формой: начало участка, цель, прошедшее время (мс), последнее выданное значение
+static bool  aOn[16];
 static float sCap[16];                     // потолок скважности от ограничения по току, %
 static float sReg[16];                     // регулятор тока (режим CURRENT), %
 static float sIt[16];                      // прошлая цель тока регулятора, А (для мгновенного пересчёта скважности при смене цели)
@@ -823,7 +831,7 @@ static bool    killNow = true;
 static bool    anyActive = false;
 
 static void runReset() {
-  for (int i = 0; i < 16; i++) { sDuty[i] = 0; sCap[i] = 100.0f; sReg[i] = 0; sIt[i] = 0; }
+  for (int i = 0; i < 16; i++) { sDuty[i] = 0; sCap[i] = 100.0f; sReg[i] = 0; sIt[i] = 0; aOn[i] = false; }
   for (int c = 0; c < NUM_CH; c++) { limFlag[c] = false; ovlLatch[c] = false; ovlSince[c] = 0; openFlag[c] = false; openSince[c] = 0; }
   armedRun = false;
 }
@@ -916,6 +924,38 @@ static void runCurrentChecks(unsigned long now) {
   }
 }
 
+// оставшаяся доля пути (1 -> 0) при оставшейся доле времени q (1 -> 0); sh: 0 прямая, 100 парабола, 200 кубическая
+static float shapeW(float q, float sh) {
+  if (sh <= 100.0f) { float a = sh / 100.0f; return (1.0f - a) * q + a * q * q; }
+  float b = (sh - 100.0f) / 100.0f;
+  return (1.0f - b) * q * q + b * q * q * q;
+}
+
+// один шаг снижения скважности d к цели tgtEff. sh = 0: прямая с наклоном span / rDn (как в 1.5).
+// sh > 0: участок от текущего значения до цели проходится за rDn * путь / span по кривой shapeW; участок начинается заново, если цель сдвинулась больше чем на 2 % диапазона
+static float decelStep(int s, float d, float tgtEff, float span, float rDn, float sh, float dtMs) {
+  if (sh <= 0.0f) {
+    float rate = rDn > 0 ? span / rDn : 1e9f;
+    d -= rate * dtMs;
+    if (d < tgtEff) d = tgtEff;
+    aOn[s] = false;
+    return d;
+  }
+  if (!aOn[s] || fabsf(d - aLast[s]) > 0.001f || fabsf(tgtEff - aTgt[s]) > 0.02f * span || d > aD0[s] + 0.001f) {
+    aD0[s] = d; aTgt[s] = tgtEff; aT[s] = 0; aOn[s] = true;
+  }
+  float dist = aD0[s] - aTgt[s];
+  float T = rDn > 0 ? rDn * dist / span : 0.0f;
+  if (T < 1.0f) { aOn[s] = false; return tgtEff; }
+  aT[s] += dtMs;
+  float p = aT[s] / T;
+  if (p >= 1.0f) { aOn[s] = false; return aTgt[s]; }
+  float nd = aTgt[s] + dist * shapeW(1.0f - p, sh);
+  if (nd > d) nd = d;
+  aLast[s] = nd;
+  return nd;
+}
+
 static void controlRun(unsigned long now, const CtlShared& c, float dtMs) {
   anyActive = false;
   bool cur = modeCurrent();
@@ -946,15 +986,27 @@ static void controlRun(unsigned long now, const CtlShared& c, float dtMs) {
       float d = sDuty[s];
       float rUp = ramP[RXP_RAMPUP][ch][side], rDn = ramP[RXP_RAMPDN][ch][side];
       float span = maxD - startD; if (span < 0.1f) span = 0.1f;          // рампа считается на отрезке старт -> макс: ниже старта золотник всё равно не движется
-      float rateUp = rUp > 0 ? span / rUp : 1e9f, rateDn = rDn > 0 ? span / rDn : 1e9f;
+      float rateUp = rUp > 0 ? span / rUp : 1e9f;
+      float tailMs = ramP[RXP_RAMPTAIL][ch][side], shape = ramP[RXP_RAMPSHAPE][ch][side];
       if (tgt > d) {
-        if (d < startD) d = startD;
+        aOn[s] = false;
+        if (d < startD) d = startD;                              // в том числе во время хвоста: сразу на стартовый ШИМ
         d += rateUp * dtMs;
         if (d > tgt) d = tgt;
       } else if (tgt < d) {
-        if (tgt <= 0.0f) { d -= rateDn * dtMs; if (d <= startD) d = 0; }
-        else { d -= rateDn * dtMs; if (d < tgt) d = tgt; }
-      }
+        if (tgt <= 0.0f) {
+          if (d > startD) {
+            d = decelStep(s, d, startD, span, rDn, shape, dtMs);   // торможение до стартового ШИМ
+            if (d <= startD && tailMs <= 0.0f) d = 0;              // без хвоста: сразу в 0, как в 1.5
+          } else {                                                 // хвост: от стартового ШИМ до 0 за заданное время
+            aOn[s] = false;
+            d -= (tailMs > 0.0f ? startD / tailMs : 1e9f) * dtMs;
+            if (d < 0.0f) d = 0.0f;
+          }
+        } else {
+          d = decelStep(s, d, tgt, span, rDn, shape, dtMs);
+        }
+      } else aOn[s] = false;
       sDuty[s] = d;
       float out = d;
       if (d > 0.0f && ramP[RXP_DITHAMP][0][0] > 0) {

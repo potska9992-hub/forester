@@ -1,5 +1,8 @@
 // ============================================================
 // Пульт гидрораспределителя. Журнал версий
+//  1.6 - торможение (нужен приёмник 1.6): новые параметры стороны канала Ramp shape (плавность, 0..200 %, шаг 5: 0 прямая, 100 парабола,
+//        200 кубическая; общее время Ramp dn не меняется) и Ramp tail (хвост, 0..1000 мс: после стартового ШИМ плавно до 0; 0 = сразу в 0);
+//        на экране правки Ramp shape справа рисуется форма снижения ШИМ; оба параметра есть в стороне канала, All Channels и копировании
 //  1.5 - рампа по сторонам: Ramp up / Ramp dn теперь у каждой стороны канала (Extend / Retract) свои, время считается от стартового до максимального ШИМ
 //        (нужен приёмник 1.5); меню Receiver -> Channels -> Channel N стало двухуровневым: Enable, Extend (+), Retract (-), Copy, Back; внутри стороны:
 //        Limit, (Start I, Max I), Start duty, Max duty, Ramp up, Ramp dn, Copy side to All, Back; Copy в канале копирует обе стороны, Copy side только выбранную
@@ -137,7 +140,7 @@
 #define HB_FLASH_MS     100        // длительность вспышки пульса
 
 // ============ ВЕРСИЯ ПРОШИВКИ ============
-#define FW_VERSION      "1.5"
+#define FW_VERSION      "1.6"
 #define PBAR_W          124             // ширина полосы загрузки
 #define GH_REPO         "potska9992-hub/forester"   // репозиторий с готовыми прошивками
 #define GH_TAG          "pult-latest"               // релиз с последней прошивкой пульта
@@ -254,7 +257,7 @@ static const uint8_t RU_GLYPH[64][8] = {   // 32 capitals, 32 lowercase; 5 colum
   {0x00,0x00,0x0F,0x11,0x0F,0x09,0x11,0x00},  // я
 };
 struct RuTr { const char* en; const char* ru; };
-static const RuTr RU_TR[674] = {
+static const RuTr RU_TR[679] = {
   {"  pass:", "  пр:"},
   {"!ovl l=lim o=open", "!П Л=лим О=обр"},
   {"(empty)", "(пусто)"},
@@ -266,8 +269,11 @@ static const RuTr RU_TR[674] = {
   {"-- = no data", "-- = нет данных"},
   {"-110 bad.", "-110 плохо."},
   {"-exit", "-вых"},
+  {"0 = no tail", "0 = без хвоста"},
+  {"0 line", "0 прямая"},
   {"0% at this v", "0% при этом V"},
   {"0.1 a, not average", "0.1 А, не средний"},
+  {"100 parab", "100 парабола"},
   {"100% at this v", "100% при этом V"},
   {"26/s = packets", "26/с = пакетов"},
   {"6 + = install", "6 + = установить"},
@@ -714,6 +720,8 @@ static const RuTr RU_TR[674] = {
   {"radio power", "мощность радио"},
   {"radio:", "радио:"},
   {"ramp dn", "торможение"},
+  {"ramp shape", "плавность"},
+  {"ramp tail", "хвост"},
   {"ramp up", "разгон"},
   {"ramps", "рампы"},
   {"range saved", "диапазон сохр."},
@@ -931,7 +939,7 @@ static const RuTr RU_TR[674] = {
   {"you want", "которую нужно"}
 };
 struct RuIdx { uint16_t s, n; };
-static const RuIdx RU_IDX[128] = { {0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,1},{1,1},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{2,5},{0,0},{0,0},{0,0},{0,0},{7,4},{0,0},{0,0},{11,2},{13,1},{14,1},{0,0},{0,0},{0,0},{15,2},{0,0},{17,1},{0,0},{0,0},{0,0},{0,0},{18,3},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{21,45},{66,29},{95,60},{155,35},{190,27},{217,25},{242,9},{251,10},{261,21},{282,6},{288,6},{294,38},{332,26},{358,39},{397,22},{419,32},{451,1},{452,83},{535,65},{600,35},{635,9},{644,6},{650,21},{671,1},{672,2},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0} };
+static const RuIdx RU_IDX[128] = { {0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,1},{1,1},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{2,5},{0,0},{0,0},{0,0},{0,0},{7,4},{0,0},{0,0},{11,4},{15,2},{17,1},{0,0},{0,0},{0,0},{18,2},{0,0},{20,1},{0,0},{0,0},{0,0},{0,0},{21,3},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{24,45},{69,29},{98,60},{158,35},{193,27},{220,25},{245,9},{254,10},{264,21},{285,6},{291,6},{297,38},{335,26},{361,39},{400,22},{422,32},{454,1},{455,85},{540,65},{605,35},{640,9},{649,6},{655,21},{676,1},{677,2},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0} };
 
 // Вспомогательные функции собраны в структуру: в .ino свободная функция раньше типов сбила бы автогенерацию прототипов Arduino.
 struct RuUtil {
@@ -1134,9 +1142,9 @@ enum LogType { LT_ESTOP, LT_RXALARM, LT_NOLINK, LT_LINKOK, LT_RXFAULT, LT_LIMIT,
 // параметры приёмника (SetConfig): SOL = на соленоид (канал x сторона A/B), CH = на канал, GLOB = общие
 enum RxParam { RXP_LIMIT, RXP_DUTY, RXP_MAXD, RXP_RAMPUP, RXP_RAMPDN, RXP_CHEN,
                RXP_OVLDLY, RXP_LINKTMO, RXP_PWMFREQ, RXP_DITHAMP, RXP_DITHFRQ, RXP_PWR,
-               RXP_MODE, RXP_STARTI, RXP_MAXI, RXP_ADCCLK, RXP_IPROT, RXP_SLPEN, RXP_SLPAUTO, RXP_SLPMIN, NUM_RXP };
+               RXP_MODE, RXP_STARTI, RXP_MAXI, RXP_ADCCLK, RXP_IPROT, RXP_SLPEN, RXP_SLPAUTO, RXP_SLPMIN, RXP_RAMPTAIL, RXP_RAMPSHAPE, NUM_RXP };
 // живые параметры только для чтения (не хранятся, в CRC и синхронизацию не входят): читаются запросом HLO_GET (значение 0xFFFF)
-enum { RXL_ADCSPS = 20, RXL_ADCERR = 21 };
+enum { RXL_ADCSPS = 30, RXL_ADCERR = 31 };
 enum RxScope { PS_SOL, PS_CH, PS_GLOB };
 enum RxFmt { F_AMP, F_PCT, F_MS, F_HZ, F_ONOFF, F_DBM, F_MODE, F_PCT10, F_MHZ, F_IPROT, F_MIN };
 struct RxParamDef { const char* name; uint8_t scope; int16_t mn, mx, step, def; uint8_t fmt; };
@@ -1211,7 +1219,9 @@ const RxParamDef RXP[NUM_RXP] = {
   { "CURR PROT", PS_GLOB,    0,    1,  1,    0, F_IPROT },   // защита по току: 0 = по току в импульсе (по умолчанию), 1 = по среднему току за период (для проверок с лампой)
   { "SLEEP",     PS_GLOB,    0,    1,  1,    1, F_ONOFF },   // функция сна (жест MENU, пробуждение)
   { "AUTO SLEEP",PS_GLOB,    0,    1,  1,    0, F_ONOFF },   // автосон по времени без связи
-  { "SLP TIMER", PS_GLOB,    5,  900,  1,  600, F_MIN   }    // секунд без связи до автосна: 5, 10, 20 с, 1, 2, 5, 10, 15 мин
+  { "SLP TIMER", PS_GLOB,    5,  900,  1,  600, F_MIN   },   // секунд без связи до автосна: 5, 10, 20 с, 1, 2, 5, 10, 15 мин
+  { "RAMP TAIL", PS_SOL,     0, 1000, 10,    0, F_MS    },   // хвост: после стартового ШИМ до 0 за это время, мс; 0 = сразу в 0
+  { "RAMP SHAPE",PS_SOL,     0,  200,  5,    0, F_PCT   }    // плавность торможения, %: 0 прямая, 100 парабола, 200 кубическая
 };
 
 // порядок пунктов меню RX Global (параметры приёмника, PS_GLOB)
@@ -2222,7 +2232,7 @@ int  rxCopySrc = 0;                // канал-источник для Copy to
 int  rxCopySide = -1;              // сторона для Copy side (0 Extend, 1 Retract); -1 = обе стороны
 int  rxSide = 0;                   // сторона, настройки которой открыты в меню Channel N -> Extend / Retract
 // массовая запись настроек в приёмник (All Channels и Copy to All): очередь HlCfg маленькая, поэтому пакеты подаются по мере освобождения
-#define BULK_MAX 128
+#define BULK_MAX 160
 BulkItem bulkQ[BULK_MAX];
 struct BulkState { bool on; uint8_t n, pos, kind; unsigned long t0; } bulk = { false, 0, 0, 0, 0 };
 int  rxParam = RXP_LIMIT, rxCh = 0, rxDir = 0;
@@ -2392,6 +2402,7 @@ void bulkAbort();
 void rxBulkTick(unsigned long now);
 void startRxEditAll(int param);
 void drawRxBulk();
+void drawShapeBox(int x0, int y0, int sz, int sh);
 void drawBlocks();
 
 uint16_t hlCrc16(const uint8_t* d, size_t n) {
@@ -3091,6 +3102,8 @@ const char* rxShortName(int p) {
     case RXP_MAXD:   return "Max duty";
     case RXP_RAMPUP: return "Ramp up";
     case RXP_RAMPDN: return "Ramp dn";
+    case RXP_RAMPSHAPE: return "Ramp shape";
+    case RXP_RAMPTAIL:  return "Ramp tail";
     case RXP_STARTI: return "Start I";
     case RXP_MAXI:   return "Max I";
     default:         return RXP[p].name;
@@ -3098,7 +3111,7 @@ const char* rxShortName(int p) {
 }
 
 // строки меню All Channels / Channel N / Channel N -> Extend|Retract.
-// All Channels: Limit, (Start I, Max I), Start duty, Max duty, Ramp up, Ramp dn, Test channel, Test side, Copy to All, Back.
+// All Channels: Limit, (Start I, Max I), Start duty, Max duty, Ramp up, Ramp dn, Ramp shape, Ramp tail, Test channel, Test side, Copy to All, Back.
 // Channel N: Enable, Extend, Retract, Copy to All, Back. Сторона (MS_RXSIDE): те же параметры, что в All Channels, для одной стороны, Copy side, Back.
 int rxItems(RxItem* it) {
   int n = 0;
@@ -3111,11 +3124,11 @@ int rxItems(RxItem* it) {
     it[n].kind = RI_BACK;   it[n].param = 0; it[n].dir = 0; n++;
     return n;
   }
-  uint8_t sol[7];
+  uint8_t sol[9];
   int ns = 0;
   sol[ns++] = RXP_LIMIT;
   if (rxCurMode()) { sol[ns++] = RXP_STARTI; sol[ns++] = RXP_MAXI; }
-  sol[ns++] = RXP_DUTY; sol[ns++] = RXP_MAXD; sol[ns++] = RXP_RAMPUP; sol[ns++] = RXP_RAMPDN;
+  sol[ns++] = RXP_DUTY; sol[ns++] = RXP_MAXD; sol[ns++] = RXP_RAMPUP; sol[ns++] = RXP_RAMPDN; sol[ns++] = RXP_RAMPSHAPE; sol[ns++] = RXP_RAMPTAIL;
   for (int i = 0; i < ns; i++) { it[n].kind = RI_PARAM; it[n].param = sol[i]; it[n].dir = sideScr ? (uint8_t)rxSide : 0; n++; }
   if (rxAll) {
     it[n].kind = RI_TESTCH;  it[n].param = 0; it[n].dir = 0; n++;
@@ -3898,11 +3911,11 @@ void bulkSetAll(int param, uint16_t val) {
 
 // копия настроек канала src на все остальные каналы: side -1 = обе стороны, 0 = только Extend, 1 = только Retract; Enable не копируется
 void bulkCopy(int src, int side) {
-  static const uint8_t pl[7] = { RXP_LIMIT, RXP_DUTY, RXP_MAXD, RXP_STARTI, RXP_MAXI, RXP_RAMPUP, RXP_RAMPDN };
+  static const uint8_t pl[9] = { RXP_LIMIT, RXP_DUTY, RXP_MAXD, RXP_STARTI, RXP_MAXI, RXP_RAMPUP, RXP_RAMPDN, RXP_RAMPSHAPE, RXP_RAMPTAIL };
   int n = 0;
   for (int c = 0; c < NUM_CH; c++) {
     if (c == src) continue;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 9; i++) {
       int p = pl[i];
       for (int d = 0; d < (RXP[p].scope == PS_SOL ? 2 : 1); d++) {
         if (side >= 0 && RXP[p].scope == PS_SOL && d != side) continue;
@@ -6783,7 +6796,7 @@ void drawRxEdit() {
   display.setCursor(0, 11);  display.print(v);
   display.setTextSize(1);
   fmtParam(rxParam, rxOrig, w, sizeof(w));
-  display.setCursor(0, 30);  display.printf("was %s (RX ack)", w);
+  display.setCursor(0, 30);  if (rxParam == RXP_RAMPSHAPE) display.printf("was %s", w); else display.printf("was %s (RX ack)", w);   // у плавности справа рисунок: строка короче
   display.setCursor(0, 40);
   if (rxLeverParam(rxParam)) {
     if (!leverArmed) display.printf("Center lever CH%d!", TEST_LEVER_CH + 1);
@@ -6800,10 +6813,38 @@ void drawRxEdit() {
   } else if (rxParam == RXP_ADCCLK) {
     if (adcSps) display.printf("%lu samples/s", (unsigned long)adcSps);
     else        display.print("samples/s: ...");
+  } else if (rxParam == RXP_RAMPSHAPE) {
+    display.print("0 line");
+    display.setCursor(0, 48); display.print("100 parab");
+  } else if (rxParam == RXP_RAMPTAIL) {
+    display.print("0 = no tail");
   }
+  if (rxParam == RXP_RAMPSHAPE) drawShapeBox(80, 10, 44, rxCur);      // форма снижения ШИМ; справа от значения
   hintLine("%d:+/- %d:ok/cancel");
   drawBattery();
   oledCommit();
+}
+
+// оставшаяся доля пути (1 -> 0) при оставшейся доле времени q (1 -> 0): как в приёмнике (0 прямая, 100 парабола, 200 кубическая)
+float shapeW(float q, float sh) {
+  if (sh <= 100.0f) { float a = sh / 100.0f; return (1.0f - a) * q + a * q * q; }
+  float b = (sh - 100.0f) / 100.0f;
+  return (1.0f - b) * q * q + b * q * q * q;
+}
+
+// рамка с формой снижения ШИМ при отпускании: слева максимум, справа стартовый ШИМ; точками прямая для сравнения
+void drawShapeBox(int x0, int y0, int sz, int sh) {
+  display.drawRect(x0, y0, sz, sz, SH110X_WHITE);
+  int span = sz - 5;
+  for (int k = 0; k <= span; k += 3) display.drawPixel(x0 + 2 + k, y0 + 2 + k, SH110X_WHITE);
+  int px = 0, py = 0;
+  for (int k = 0; k <= 20; k++) {
+    float p = k / 20.0f;
+    int cx = x0 + 2 + (int)(p * span + 0.5f);
+    int cy = y0 + 2 + (int)((1.0f - shapeW(1.0f - p, (float)sh)) * span + 0.5f);
+    if (k > 0) display.drawLine(px, py, cx, cy, SH110X_WHITE);
+    px = cx; py = cy;
+  }
 }
 
 void hintLine(const char* what);

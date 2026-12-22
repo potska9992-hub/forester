@@ -36,6 +36,7 @@ D = {
 "forget all": "забыть все", "scanning...": "поиск...", "hidden network": "скрытая сеть",
 "start bind": "начать привязку", "show id": "показать ID", "forget": "забыть", "clear log": "очистить журнал",
 "start": "старт", "limit": "лимит", "ramp up": "разгон", "ramp dn": "торможение", "ramp dn": "торможение",
+"ramp shape": "плавность", "ramp tail": "хвост", "0 line": "0 прямая", "100 parab": "100 парабола", "0 = no tail": "0 = без хвоста",
 "start i": "старт. I", "max i": "макс. I",
 "test channel": "тест канала", "test side": "тест стороны", "mixed": "смешано",
 "set as start": "сделать стартовым",
